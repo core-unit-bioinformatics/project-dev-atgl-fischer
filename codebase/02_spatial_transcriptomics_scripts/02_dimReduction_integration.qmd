@@ -1,0 +1,319 @@
+---
+title: "2. Atgl dimensional reduction and integration"
+date: "15.Jun.2024"
+date-modified: "today"
+date-format: "DD.MMM.YYYY"
+
+execute:
+  echo: true
+  warning: false
+  #message: false
+from: markdown+emoji
+categories: [ATGL, exploration]
+toc: true
+toc-depth: 3
+#fig-dpi: 300
+format:
+  html:
+    embed-resources: true
+    df-print: kable
+    page-layout: full
+    #code-overflow: wrap
+
+code-line-numbers: true
+number-sections: true
+## to wrap output
+include-in-header:
+  - text: |
+      <style>
+      .cell-output-stdout code {
+        word-break: break-wor !important;
+        white-space: pre-wrap !important;
+      }
+      </style>
+---
+
+
+```{r global.options, include = TRUE}
+#| label: setup
+#| echo: false
+
+# https://bookdown.org/yihui/rmarkdown-cookbook/time-chunk.html
+
+all_times <- list()  # store the time for each chunk
+
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      # record the current time before each chunk
+      now <<- Sys.time()
+    } else {
+      # calculate the time difference after a chunk
+      res <- difftime(Sys.time(), now, units = "mins")
+      # return a character string to show the time
+      all_times[[options$label]] <<- res
+    }
+  }
+})
+)
+
+knitr::opts_chunk$set(
+  time_it = TRUE,
+  fig.align = 'center')
+
+#to crop the empty white space around the pdf plots
+knitr::knit_hooks$set(crop = knitr::hook_pdfcrop)
+```
+
+# Load general libraries 
+
+```{r}
+#| label: libraries_funct
+#| output: false
+
+set.seed(42)
+
+## conda env: ./envs/env_atgl/
+
+x <- c("Seurat", "tidyverse", "magrittr", 
+       "clustree", "glmGamPoi", "scales",
+       "RColorBrewer", "ggpubr", "patchwork", "cowplot", "magick")
+
+## Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+```
+
+
+```{r}
+#| label: functions
+
+## FUNCTIONS
+source("functions/helper_functions.R")
+source("functions/sp_processing.R")
+source("functions/sp_plots.R")
+```
+
+
+
+# Create directories and load paths
+
+```{r}
+#| label: dir_tree0
+
+step_dir <- "../results/"
+necessary_dirs <- c("00_objects/", "02_dimReduction_integration_manual_filt/")
+output_dirs <- fh4.create_subdirs(step_dir, necessary_dirs)
+```
+
+
+This analysis is focused on the exploration of the individual seurat objects, looking at the quality of each dataset and their differences.
+
+# Load data
+
+Create new directories for output. Save seurat objects and plots separately.
+
+
+
+```{r}
+#| label: load_data
+merged_filt <- readRDS(paste0(output_dirs[1], "04_filtered_merged_obj_manual_filters.rds") )
+options(Seurat.object.assay.version = "v5")
+```
+
+
+
+
+# Normalize all datasets
+```{r}
+#| label: normalize
+
+# on merged - Normalize
+m6_regMT <- SCTransform(merged_filt,
+                        assay = "Spatial",
+                        vst.flavor = "v2",
+                        vars.to.regress = "percent.mt"
+                        )
+
+## bug in the code that needs addressing: https://github.com/satijalab/seurat/issues/8235
+## For some reason, it seems that SCTransform changes the "umi.assay" slot of all the SCTAssay objects in a merged object (except the first one) to "RNA".
+SCTResults(object = m6_regMT, slot = "umi.assay")
+
+lapply(m6_regMT@assays$SCT@SCTModel.list,
+       function(X) slot(object = X, name="umi.assay") )
+
+## rename objects to "Spatial"
+slot(object = m6_regMT@assays$SCT@SCTModel.list[[2]], name="umi.assay") <- "Spatial"
+slot(object = m6_regMT@assays$SCT@SCTModel.list[[3]], name="umi.assay") <- "Spatial"
+slot(object = m6_regMT@assays$SCT@SCTModel.list[[4]], name="umi.assay") <- "Spatial"
+slot(object = m6_regMT@assays$SCT@SCTModel.list[[5]], name="umi.assay") <- "Spatial"
+slot(object = m6_regMT@assays$SCT@SCTModel.list[[6]], name="umi.assay") <- "Spatial"
+
+lapply(m6_regMT@assays$SCT@SCTModel.list,
+       function(X) slot(object = X, name="umi.assay") )
+```
+
+
+```{r}
+#| label: rm_obj1
+#| output: false
+
+rm(merged_filt)
+gc()
+```
+
+# Dimension Reduction and clustering with integration
+
+After multiple optimizations, we settled on CCA integration with 0.4 resolution
+
+```{r}
+#| label: integrate
+#| message: false
+#| output: false
+
+## prevent scientific notation
+options(scipen = 0)
+res_range <- seq(0.1, 1, by = 0.1)
+
+## Dimensional reduction and clustering and RunPCA, FindNeighbors, FindClusters, RunUMAP
+no_integr  <- fc5.clust_mrg(m6_regMT, 
+                               res_range = res_range, 
+                               "pca", 
+                               "umap")
+
+# #wait until file exists
+# while (!file.exists(file = paste0(output_dirs[1], "05_filtered_merged_noIntegration_norm_dimRed.Rdata")) ) {
+#   Sys.sleep(1)
+# }
+head(no_integr@meta.data)
+
+integrLayers_cca <- fc9.LayerIntegration(no_integr, 
+                                         "CCAIntegration", 
+                                         orig_red = "pca", 
+                                         norm_meth = "SCT", 
+                                         output_dirs[1])
+#saveRDS(integrLayers_cca, file = paste0(output_dirs[1], "06_filtered_merged_ccaIntegration_norm_dimRed.rds") )
+
+##wait until file exists
+# while (!file.exists(file = paste0(output_dirs[1], "06_filtered_merged_ccaIntegration_norm_dimRed.rds")) ) {
+#   Sys.sleep(1)
+# }
+head(integrLayers_cca@meta.data)
+ 
+rm(m6_regMT)
+gc()
+```
+
+
+```{r}
+#| label: arrange_data
+
+integrLayers_cca@meta.data <- integrLayers_cca@meta.data %>%
+  mutate(across(c(orig.ident, genotype, replicates, sample_geno), as.factor),
+        ## re-arrange the levels for the column with sample name and genotype for better plotting
+        sample_geno = factor(sample_geno,
+                              levels = c("643-2_ctrl", "949-5_ctrl", "949-7_ctrl",
+                                         "643-1_KO", "949-6_KO", "949-8_KO") ) ,
+        genotype = factor(genotype, levels = c("ctrl", "KO")))
+
+integrLayers_cca@meta.data %>%
+  dplyr::select(where(is.factor)) %>%
+  map(levels)
+```
+
+
+
+# Describe integrated and not integrated objects
+
+
+```{r}
+#| label: clustering
+#| fig-cap: integration_clustering
+#| fig-width: 6
+#| fig-height: 9
+#| crop: true
+
+Reductions(no_integr)
+Reductions(integrLayers_cca)
+
+Idents(no_integr) <- "SCT_snn_res.0.4"
+Idents(integrLayers_cca) <- "SCT_snn_res.0.4"
+
+PCAPlot(no_integr) + 
+  ggtitle("PCA_no_integr") +
+  theme(aspect.ratio = 1,
+        plot.title = element_text(size=16, hjust = 0.5, vjust = 5))
+  
+PCAPlot(integrLayers_cca) +
+  ggtitle("PCA_integr") +
+  theme(aspect.ratio = 1,
+        plot.title = element_text(size=16, hjust = 0.5, vjust = 5))
+
+PCHeatmap(object = no_integr, dims = 1:6, cells = 500, balanced = TRUE)
+PCHeatmap(object = integrLayers_cca, dims = 1:6, cells = 500, balanced = TRUE) 
+```
+
+
+
+```{r}
+#| label: plots
+#| message: false
+
+fp12.clustree(integrLayers_cca, 
+              prefix_str = "SCT_snn_res.",
+              str_title = "Sugiyama_integr",
+              #str_title = "sc3_stability_integr",
+              #str_title = "mt_max_values_integr",
+              #str_title = "S100a8_mean_values_integr",
+              #str_title = "mt_mean_values_integr",
+              str_plt_nr = "01_",
+              outdir = output_dirs[2] )
+
+fp12.clustree_overlay(integrLayers_cca,
+                      prefix = "SCT_snn_res.",
+                      str_title = "Clustree_with_PCA_overlay_integr",
+                      str_plt_nr = "02_",
+                      outdir = output_dirs[2]) 
+
+fp13alt.spDimPlot_2plots_difSizePoint(integrLayers_cca, 
+                                      "SCT_snn_res.0.4", 
+                                      output_dirs[2], 
+                                      str_title = "clusters_integr_cca_0.4", 
+                                      str_plt_nr = "03_" )
+```
+
+
+```{r}
+#| fig-width: 10
+#| fig-height: 3
+
+fp15alt.clust_mrg_all(no_integr, "SCT_snn_res.0.4", output_dirs[2], "",  reduc_to_plot = "umap", str_title = "no_integr", str_plt_nr = "03_no_integr_" )
+fp15alt.clust_mrg_all(integrLayers_cca, "SCT_snn_res.0.4", output_dirs[2], "cca", reduc_to_plot = "umap_cca", str_title = "integr_0.4", str_plt_nr = "03_integr_" )
+```
+
+
+```{r}
+#| output: false
+
+fp18.spDimPlot_sepClustersCol_difSizePoint_onePerPage_nores(integrLayers_cca, "SCT_snn_res.0.4", output_dirs[2], str = "04_")
+```
+
+
+
+
+# Timing and session information
+
+```{r}
+#| label: save_times
+
+t(as.data.frame(all_times))
+#>write.csv(x = t(as.data.frame(all_times)), file = paste0(output_dirs[1], "/timing_script1.csv")
+```
+
+
+```{r}
+#| label: sessionInfo
+
+sessionInfo()
+```
+

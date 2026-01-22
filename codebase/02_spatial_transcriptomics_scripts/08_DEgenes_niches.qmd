@@ -1,0 +1,603 @@
+---
+title: '8. Atgl differential gene expression'
+date: "02.Jul.2025"
+date-modified: "today"
+date-format: "DD.MMM.YYYY"
+execute:
+  echo: true
+  warning: false
+  #message: false
+
+from: markdown+emoji
+categories: [3_annotation, Atgl]
+toc: true
+toc-depth: 3
+#fig-dpi: 300
+format:
+  html:
+    embed-resources: true
+    df-print: kable
+    page-layout: full
+    #code-overflow: wrap
+    fig-width: 8
+    fig-height: 6
+code-line-numbers: true
+number-sections: true
+## to wrap output
+include-in-header:
+  - text: |
+      <style>
+      .cell-output-stdout code {
+        word-break: break-wor !important;
+        white-space: pre-wrap !important;
+      }
+      </style>
+---
+
+```{r}
+#| label: setup
+#| echo: false
+
+all_times <- list()  # store the time for each chunk
+
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "mins")
+      all_times[[options$label]] <<- res
+    }
+  }
+})
+)
+
+knitr::opts_chunk$set(
+  # don't use, has issues with a lot of symbols
+  # https://yihui.org/formatr/
+  #tidy = TRUE,
+  time_it = TRUE
+)
+
+## to crop the empty white space around the pdf plots
+knitr::knit_hooks$set(crop = knitr::hook_pdfcrop)
+```
+
+```{r}
+#| label: libraries_packages
+#| output: false
+
+## conda env: ./envs/env_atgl/
+
+x <- c("Seurat", "tidyverse", "magrittr",
+       "scales", "ggrepel", "patchwork", "ggpubr")
+
+## Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+```
+
+
+```{r}
+#| label: functions
+
+source("functions/helper_functions.R")
+source("functions/sp_plots.R")
+```
+
+This analysis is focused on the exploration of signatures of interest.
+
+# Load data
+
+Create new directories for output. Save seurat objects and plots separately.
+
+
+```{r}
+#| label: dir_tree
+
+## Set up output dirs
+step_dir <- "../results/"
+necessary_dirs <- c("00_objects/", "08_differential_gene_expression_niches/")
+output_dirs <- fh4.create_subdirs(step_dir, necessary_dirs)
+```
+
+
+
+```{r}
+#| label: load_data
+
+integrLayers <- readRDS(file = paste0(output_dirs[1], "07_Integration_norm_dimRed_annot.rds") )
+```
+
+
+
+
+
+# DE genes per cluster
+
+
+```{r}
+#| label: get_de_genes
+
+Idents(integrLayers) <- "basic_annotation"
+
+default_colors <- (hue_pal()(7))
+de_genes <- list()
+
+for (i in levels(Idents(integrLayers))) {
+  results <- FindMarkers(integrLayers,
+                         group.by = "genotype",
+                         subset.ident = i,
+                         #ident.1 = "ctrl",
+                         ident.1 = "KO",
+                         min.pct = 0.1,
+                         assay = "Spatial",
+                         logfc.threshold = 0)
+
+  results$cluster <- i
+  results$gene <- row.names(results)
+  row.names(results) <- NULL
+  results$regulation <- ifelse(results$avg_log2FC > 0, "Up", "Down")
+  de_genes[[i]] <- results
+}
+
+deg_niches_lfc0 <- do.call(rbind, de_genes)
+head(deg_niches_lfc0)
+
+deg_niches_lfc0 <- deg_niches_lfc0 %>%
+  dplyr::group_by(cluster) %>%
+  arrange(cluster, desc(avg_log2FC)) %>%
+  ungroup()
+dim(deg_niches_lfc0)
+head(deg_niches_lfc0)
+write.csv(deg_niches_lfc0,
+          file = paste0(output_dirs[2], "01_deg_niches_lfc0.csv"),
+          row.names = F)
+
+deg_niches_lfc0.25_padj0.05 <- deg_niches_lfc0 %>%
+  filter(p_val_adj <= 0.05 & abs(avg_log2FC) > 0.25) %>%
+  dplyr::group_by(cluster) %>%
+  arrange(cluster, desc(avg_log2FC)) %>%
+  ungroup() 
+
+rownames(deg_niches_lfc0.25_padj0.05) <- NULL
+
+dim(deg_niches_lfc0.25_padj0.05)
+head(deg_niches_lfc0.25_padj0.05)
+
+write.csv(deg_niches_lfc0.25_padj0.05,
+          file = paste0(output_dirs[2], "02_deg_niches_lfc0.25_padj0.05.csv"),
+          row.names = F)
+```
+
+# top 20 de
+
+```{r}
+
+top20_deg_niches_lfc0.25_padj0.05_arrLFC <- deg_niches_lfc0.25_padj0.05 %>%
+  dplyr::group_by(cluster) %>%
+  #arrange(cluster, p_val_adj, desc(avg_log2FC) ) %>%
+  arrange(cluster, desc(avg_log2FC), p_val_adj ) %>%
+  slice_head(n=20) %>%
+  ungroup()
+
+dim(top20_deg_niches_lfc0.25_padj0.05_arrLFC)
+head(top20_deg_niches_lfc0.25_padj0.05_arrLFC)
+
+write.csv(top20_deg_niches_lfc0.25_padj0.05_arrLFC,
+          file = paste0(output_dirs[2], "03_top20_deg_niches_lfc0.25_padj0.05_arrByLFC.csv"))
+
+genes <- unique(top20_deg_niches_lfc0.25_padj0.05_arrLFC$gene)
+
+rm(deg_niches_lfc0.25, de_genes, results)
+gc()
+```
+
+
+
+```{r}
+## Count and plot deg per cluster
+dge <- deg_niches_lfc0.25_padj0.05
+dge$regulation <- factor(dge$regulation, levels = c("Up", "Down"))
+dge$cluster <- factor(dge$cluster)
+
+dge %>%
+ group_by(cluster, regulation) %>%
+ ggplot(aes(x = cluster)) +
+ geom_bar(aes(fill = regulation)) +
+ coord_flip() +
+ scale_fill_manual(name = "Regulation in KO",
+   values = c("#D75438", "#4878CD")) +
+ theme_classic() +
+ ggtitle("Number of differentially expressed genes") +
+ theme(
+   plot.title = element_text(size = 16, hjust = 0.5),
+   axis.text.x = element_text(size = 14, hjust = 0.5),
+   axis.text.y = element_text(size = 14, hjust = 1),
+   axis.title = element_text(size = 18),
+   axis.line = element_line(linewidth = .25),
+   panel.background = element_blank(),
+   legend.key = element_rect(fill = "transparent"),
+   legend.position = "bottom",
+   legend.title = element_text(size = 16),
+   legend.text = element_text(size = 14)
+ )
+
+ggsave(filename = paste0(output_dirs[2], 
+                         "03_dge_count_lfc025_minpct01_pADJ005_arr_lfc.pdf"),
+       device = "pdf",
+       height = 6,
+       width = 8)
+
+```
+
+
+
+
+## Volcano plots per cluster
+
+
+```{r}
+#| label: volcano_plots_clusters_hmmr
+
+outdir <- fh4.create_subdirs(output_dirs[2], "04_volcano_plots_niche/")
+
+for (i in unique(deg_niches_lfc0$cluster)) {
+  pdf(
+    file = paste0( outdir, "VolcanoPlot_Niche_",
+      i,
+      #"_Control_vs_KO.pdf"
+      "_KO_vs_Control.pdf"
+    ),
+    height = 6,
+    width = 8,
+    useDingbats = F
+  )
+  fp26.volcanoPlot(
+    df = deg_niches_lfc0,
+    identity = i,
+    title = paste0("DEG Niche: ", i, " - KO values")
+  )
+  dev.off()
+}
+```
+
+```{r}
+#| label: only4output1
+#| echo: false
+
+  fp26.volcanoPlot(
+    df =  deg_niches_lfc0,
+    identity =  unique(deg_niches_lfc0$cluster)[3],
+    title = paste0("DEG Niche: ", i, " - KO values")
+  )
+```
+
+
+## SpatialFeaturePlot
+
+```{r}
+#| label: SpatialFeaturePlotScaled
+#| output: false
+
+outdir <- fh4.create_subdirs(output_dirs[2], "05_SpatialFeatPlot_deg_niches/")
+
+# SpatialFeaturePlots
+for (i in genes) {
+  pdf(
+    file = paste0(outdir, "SpatialFeaturePlot_", i, ".pdf"),
+    height = 6,
+    width = 10,
+    useDingbats = F
+  )
+
+  fp22.spFeaturePlotScaled_genes(
+    object = integrLayers,
+    group = "genotype",
+    group.1 = "KO",
+    group.2 = "ctrl",
+    feature_of_interest = i,
+    group.1.title = "KO",
+    group.2.title = "Control"
+  )
+  dev.off()
+}
+```
+
+
+
+```{r}
+#| label: only4output4
+#| echo: false
+
+fp22.spFeaturePlotScaled_genes(
+  object = integrLayers,
+  group = "genotype",
+  group.1 = "KO",
+  group.2 = "ctrl",
+  feature_of_interest = "Nppb",
+  group.1.title = "KO",
+  group.2.title = "Control")
+```
+
+
+
+## violin plots
+
+
+```{r}
+#| label: separate_VlnPlot
+#| output: false
+
+outdir <- fh4.create_subdirs(output_dirs[2], "06_VlnPlot_deg_niches/")
+
+for (i in genes) {
+  pdf(
+    file = paste0(outdir, "VlnPlot_", i, ".pdf"),
+    height = 6,
+    width = 8,
+    useDingbats = F
+  )
+  p <- VlnPlot(integrLayers,
+               features = i,
+               split.by = "genotype",
+               assay = "Spatial",
+               split.plot = TRUE) +
+    theme(
+      plot.title = element_text(size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      legend.position = "right"
+    )
+  print(p)
+  dev.off()
+  print(paste0(i, " - done."))
+}
+```
+
+
+
+```{r}
+#| label: only4output5
+#| echo: false
+
+VlnPlot(integrLayers,
+               features =  "Nppb",
+               split.by = "genotype",
+               assay = "Spatial",
+               split.plot = TRUE) +
+    theme(
+      plot.title = element_text(size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      legend.position = "right"
+    )
+```
+
+## boxplot + stats
+
+There is an issue plotting the genes that have a "-" in their name. I have spilt the code in half: first for normal gene names, and the second for genes with "-" containing names.
+
+```{r}
+#| label: stats
+#| output: false
+
+outdir <- fh4.create_subdirs(output_dirs[2], "07_boxlots_stats_deg_niches/")
+my_comparisons <- list( c("ctrl", "KO") )
+
+special_genes <- genes[genes %>% grepl("-", .)]
+normal_genes <- genes[!genes %>% grepl("-", .)]
+normal_genes <- normal_genes[!grepl("Rik$", normal_genes) ]
+
+
+
+for (i in normal_genes) {
+  pdf(
+    file = paste0(outdir, "boxplot_", i, "_stats.pdf"),
+    height = 6,
+    width = 8,
+    useDingbats = F
+  )
+  sobjlists = FetchData(object = integrLayers, vars = c(i, "genotype", "basic_annotation"))
+
+
+  p <- ggplot(data = sobjlists,
+              aes_string(x = "basic_annotation", y = i)) +
+
+    geom_boxplot(aes(fill=genotype)) +
+    stat_compare_means(comparisons = my_comparisons,
+                       method = "wilcox.test") + # Add pairwise comparisons p-value
+    theme_classic() +
+    geom_pwc( aes(group = genotype),
+              method = "wilcox_test",
+              label = "p.adj.signif",
+              p.adjust.method = "bonferroni",
+              p.adjust.by = "panel",
+              hide.ns = TRUE) +
+    theme(
+      plot.title = element_text(face = "italic", size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      panel.background = element_blank(),
+      legend.position = "right") +
+    ggtitle(i)
+  print(p)
+
+  dev.off()
+}
+```
+
+
+```{r}
+
+special_genes_tr <- stringr::str_replace_all(special_genes, "-", "_")
+
+for (i in 1:length(special_genes)) {
+  pdf(
+    file = paste0(outdir, "boxplot_", special_genes[i], "_stats.pdf"),
+    height = 6,
+    width = 8,
+    useDingbats = F
+  )
+  sobjlists = FetchData(object = integrLayers, vars = c(special_genes[i], "genotype", "basic_annotation"))
+  colnames(sobjlists) <- stringr::str_replace_all(colnames(sobjlists), "-", "_")
+
+
+  p <- ggplot(data = sobjlists,
+              aes_string(x = "basic_annotation", y = special_genes_tr[i] )) +
+
+    geom_boxplot(aes(fill=genotype)) +
+    stat_compare_means(comparisons = my_comparisons,
+                       method = "wilcox.test") + # Add pairwise comparisons p-value
+    theme_classic() +
+    geom_pwc( aes(group = genotype),
+              method = "wilcox_test",
+              label = "p.adj.signif",
+              p.adjust.method = "bonferroni",
+              p.adjust.by = "panel",
+              hide.ns = TRUE) +
+    theme(
+      plot.title = element_text(face = "italic", size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      panel.background = element_blank(),
+      legend.position = "right") +
+    ggtitle(special_genes[i])
+  print(p)
+
+  dev.off()
+}
+
+```
+
+
+
+```{r}
+#| label: only4output6
+#| echo: false
+
+sobjlists = FetchData(object = integrLayers, vars = c("Hba-a1", "genotype", "basic_annotation"))
+
+ggplot(data = sobjlists,
+       aes_string(x = "basic_annotation", y = "`Hba-a1`" )) +
+  geom_boxplot(aes(fill=genotype)) +
+  stat_compare_means(comparisons = my_comparisons,
+                       method = "wilcox.test") + # Add pairwise comparisons p-value
+  theme_classic() +
+  geom_pwc( aes(group = genotype),
+            method = "wilcox_test",
+            label = "p.adj.signif",
+            p.adjust.method = "bonferroni",
+            p.adjust.by = "panel",
+            hide.ns = TRUE) +
+  theme(
+    plot.title = element_text(face = "italic", size = 20),
+    axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+    axis.title.x = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "right") +
+  ggtitle("Hba-a1")
+```
+
+
+## Boxplot individual sample contribution
+
+```{r}
+outdir <- fh4.create_subdirs(output_dirs[2], "08_boxplots_individualSampleContribution_deg_niches/")
+data <- FetchData(object = integrLayers,
+                  assay = "Spatial",
+                  vars = c(normal_genes, "genotype", "sample_geno", "basic_annotation", "orig.ident")) %>%
+    rownames_to_column("cell")
+
+for (i in normal_genes) {
+  data_down <- data %>%
+    dplyr::select(cell, i, genotype, basic_annotation, orig.ident, sample_geno)
+
+  ggplot(data = data_down,
+         aes_string(x = "basic_annotation", y = i, color = "sample_geno" ) ) +
+    geom_boxplot(aes(color = sample_geno), position = "dodge2") +
+    theme_classic() +
+
+    theme(
+      plot.title = element_text(face = "italic", size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      legend.position = "right")
+
+  ggsave(filename = paste0(outdir, "Boxplots_genes_of_interest_", i, ".png"),
+         bg='white', height = 6, width = 8)
+}
+```
+
+
+
+```{r}
+
+data <- FetchData(object = integrLayers,
+                assay = "Spatial",
+                vars = c(special_genes, "genotype", "sample_geno", "basic_annotation", "orig.ident")) %>%
+  rownames_to_column("cell")
+colnames(data) <- stringr::str_replace_all(colnames(data), "-", "_")
+
+for (i in 1:length(special_genes)) {
+  data_down <- data %>%
+    dplyr::select(cell, special_genes_tr[i], genotype, basic_annotation, orig.ident, sample_geno)
+
+  ggplot(data = data_down,
+         aes_string(x = "basic_annotation", y = special_genes_tr[i], color = "sample_geno" ) ) +
+    geom_boxplot(aes(color = sample_geno), position = "dodge2") +
+    theme_classic() +
+
+    theme(
+      plot.title = element_text(face = "italic", size = 20),
+      axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+      axis.title.x = element_blank(),
+      panel.grid.major = element_blank(),
+      panel.grid.minor = element_blank(),
+      legend.position = "right") +
+    labs(y = special_genes[i])
+
+  ggsave(filename = paste0(outdir, "Boxplots_genes_of_interest_", special_genes[i], ".png"),
+         bg='white', height = 6, width = 8)
+}
+```
+
+```{r}
+#| label: only4output7
+#| echo: false
+
+data_down <- data %>%
+    dplyr::select(cell, special_genes_tr[3], genotype, basic_annotation, orig.ident, sample_geno)
+
+
+ggplot(data = data_down,
+       aes_string(x = "basic_annotation", y = special_genes_tr[3], color = "sample_geno" ) ) +
+  geom_boxplot(aes(color = sample_geno), position = "dodge2") +
+  theme_classic() +
+
+  theme(
+    plot.title = element_text(face = "italic", size = 20),
+    axis.text.x = element_text(size = 14, angle = 23, hjust = 1),
+    axis.title.x = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = "right") +
+  labs(y = special_genes[3])
+```
+
+
+
+```{r}
+#| label: save_times
+
+t(as.data.frame(all_times))
+```
+
+# Session information
+
+```{r}
+#| label: sessionInfo
+sessionInfo()
+```

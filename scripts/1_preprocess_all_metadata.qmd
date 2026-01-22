@@ -1,0 +1,244 @@
+---
+title: "preprocess metadata sheet"
+date: "18.Apr.2024"
+date-modified: "today"
+date-format: "DD.MMM.YYYY"
+execute: 
+  echo: true
+  warning: false
+  #message: false
+from: markdown+emoji
+categories: [preprocess, metadata]
+toc: true
+toc-depth: 3
+#fig-dpi: 300
+format:
+  html:
+    embed-resources: true
+    df-print: kable
+    page-layout: full
+    #code-overflow: wrap
+    fig-width: 8
+    fig-height: 6
+code-line-numbers: true
+number-sections: true
+## to wrap output
+include-in-header:
+  - text: |
+      <style>
+      .cell-output-stdout code {
+        word-break: break-wor !important;                                       
+        white-space: pre-wrap !important;
+      }
+      </style>
+---
+
+- Over the course of this project I got multiple sheet with metadata
+
+- the latest contains all the info so all the metadata files are created here
+
+
+```{r}
+#| label: setup
+#| echo: false
+
+all_times <- list()  # store the time for each chunk
+
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "mins")
+      all_times[[options$label]] <<- res
+    }
+  }
+})
+)
+
+knitr::opts_chunk$set(
+  # don't use, has issues with a lot of symbols
+  # https://yihui.org/formatr/
+  #tidy = TRUE, 
+  time_it = TRUE
+)
+
+#to crop the empty white space around the pdf plots
+knitr::knit_hooks$set(crop = knitr::hook_pdfcrop)
+```
+
+
+```{r}
+#| label: libraries_no_renv
+#| output: false
+
+## conda env: ../env_tar/preprocess_xlxs/
+
+x <- c("openxlsx", "tidyverse", "magrittr")
+
+## Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+```
+
+```{r}
+#| label: locations
+#| output: false
+
+## input
+in_orig <- "../annotations/1-raw/2024.04.17_Metadaten_Slides_949.xlsx"
+load_sheet = "Tabelle1"
+```
+
+
+```{r}
+#| label: load_file
+
+## limited the nr of rows because it loads an extra row at the end
+## even though it doesn't exist
+meta <- openxlsx::read.xlsx(in_orig, 
+                  sheet = load_sheet, 
+                  detectDates = T,
+                  rows = c(1:17) )
+
+head(meta)
+dim(meta)
+
+## export the data
+write.csv(x = meta,
+          file = "../annotations/2-export/2024.04.17_Metadaten_Slides_949.csv",
+          quote = F,
+          row.names = F)
+```
+
+```{r}
+#| label: colnames and whitespace
+
+
+## format column names
+colnames(meta) <- colnames(meta) %>% 
+  tolower() %>% 
+  gsub("\\.", "_", .) %>% 
+  gsub("_#", "", .)
+
+## trim whitespaces before and after strings
+## set new column names
+## add a batch column
+## more cleanup
+## add spaceranger column
+meta <- meta %>% 
+  mutate_if(is.character, trimws) %>% 
+  rename(animal_number = probe,
+         mouse_line = linie, 
+         genotype = genotyp,
+         tp_after_ischemia = zeitpunkt_nach_ir, 
+         sample_id = bmfz_sample_id) %>% 
+  #mutate(batch = factor(lieferung_bmfz, labels = paste0("batch_", unique(as.numeric(factor(lieferung_bmfz)))) ) )
+  mutate(batch = factor(lieferung_bmfz, 
+                        labels = paste0("batch_", lieferung_bmfz %>% 
+                                                          as.factor() %>% 
+                                                          as.numeric() %>% 
+                                                          unique()  ) ),
+         genotype = gsub("/", "_", genotype),
+         genotype = gsub("Ctrl.", "ctrl", genotype), 
+         mouse_line = gsub(" |-", "_", mouse_line),
+         bmfz_sample = paste0(sample_id, "_spaceranger_count")) %>% 
+  separate(mouse_line, into = c("mouse_line", "project"), sep = "[_]", extra = "drop")
+
+head(meta)
+```
+
+```{r}
+#| label: manual entries
+
+## change the "cellranger" directory names
+#> metadata <- rbind(meta, 
+#>                   meta %>% 
+#>                     filter(sample_id %in% c("949-11", "949-15"))  %>% 
+#>   mutate(bmfz_sample = paste0(bmfz_sample, "_manual") ) ) %>% 
+#>   separate(mouse_line, into = c("mouse_line", "project"), sep = "[_]", extra = "drop") 
+
+metadata <- meta %>% 
+  mutate(bmfz_sample = ifelse(sample_id %in% c("949-11", "949-15"), 
+                              paste0(bmfz_sample, "_manual"), 
+                              bmfz_sample ) )
+
+head(metadata)
+```
+
+```{r}
+#| label: manual fix for ATGL project
+
+## add the missing samples for project ATGL
+## sort by "sample_id"
+## add the "replicate" column
+metadata <- metadata %>% 
+  add_row(slide = c("V11B04-025", "V11B04-025"),
+          position = c("A1", "B1"),
+          animal_number = c(283075, 283076),
+          mouse_line = rep("1955",2) ,
+          project = rep("ATGL", 2),
+          genotype = c("KO", "ctrl"),
+          tp_after_ischemia = rep("24h", 2),
+          sample_id = c("643-1", "643-2"), 
+          lieferung_bmfz = as.Date(rep("", 2) ),
+          batch = rep("batch_4", 2),
+          bmfz_sample = c("643-1_A1_manualAlignment2", "643-2_B1")) %>% 
+  mutate(replicates = c(rep("rep1",2), 
+                       rep("rep1",2), 
+                       rep("rep2",2), 
+                       rep("rep3",2), 
+                       rep("rep2",2), 
+                       rep("rep3",2), 
+                       rep("rep2",2), 
+                       rep("rep3",2), 
+                       rep("rep1",2)) )
+
+metadata
+```
+
+
+```{r}
+#| label: export_metadata
+write.csv(x = metadata,
+          file = "../annotations/3-norm/0_metadata_all_projects.csv",
+          quote = F,
+          row.names = F)
+```
+
+```{r}
+#| label: split_by_project
+
+## split the list by project
+## sort the sample ids
+## save each project in a separate file
+
+project_list <- split(metadata, metadata$project)
+
+project_list <- lapply(project_list, function(x) x %>%
+         mutate(sample_id = as.numeric(gsub("*-","",sample_id))   ) %>% 
+         arrange(sample_id) %>% 
+         mutate(sample_id = str_replace_all(sample_id, pattern=c("949"="949-", "643"="643-")) ) ) 
+project_list
+
+#> split list into objects
+#> list2env(X, envir=.GlobalEnv)
+iwalk(project_list, function(x, y) {write.csv(x, 
+                                              file = paste0("../annotations/3-norm/1_", 
+                                                            y, 
+                                                            "_metadata.csv"),
+                                              quote = F,
+                                              row.names = F)})
+```
+
+
+```{r}
+#| label: save_times
+
+t(as.data.frame(all_times))
+```
+
+```{r}
+#| label: sessionInfo
+sessionInfo()
+```

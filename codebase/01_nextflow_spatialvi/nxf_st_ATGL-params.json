@@ -1,0 +1,23 @@
+{
+    "spaceranger_reference": "/gpfs/project/projects/medbioinf/projects/cubi/projects/project-run-visium-P1/refdata-gex-GRCh38-2020-A.tar.gz",
+    "st_qc_min_counts": 500,
+    "st_qc_min_genes": 300,
+    "st_qc_min_spots": 10,
+    "st_qc_mito_threshold": 100.0,
+    "st_qc_ribo_threshold": 0.0,
+    "st_qc_hb_threshold": 100.0,
+    "st_cluster_n_hvgs": 3000,
+    "st_cluster_resolution": 0.4,
+    "st_n_top_spatial_degs": 14,
+    "custom_config_version": "master",
+    "custom_config_base": "https://raw.githubusercontent.com/nf-core/configs/master",
+    "max_cpus": 64,
+    "max_memory": "128.GB",
+    "max_time": "240.h",
+    "publish_dir_mode": "copy",
+    "max_multiqc_email_size": "25.MB",
+    "validate_params": true,
+    "input": "/gpfs/project/projects/medbioinf/projects/cubi/projects/project-run-visium-P1/project-dev-fischer-spatial/samples/2024.02.22_nxf_ATGL_samplesheet.csv",
+    "outdir": "/gpfs/project/projects/medbioinf/projects/cubi/projects/project-run-visium-P1/results/result_ATGL/result_ATGL_0.4",
+    "multiqc_title": "P1_ATGL_nxf_st"
+}

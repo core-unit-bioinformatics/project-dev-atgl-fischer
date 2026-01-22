@@ -1,0 +1,36 @@
+name: atgl_seurat5.0.0_env
+dependencies:
+  - r-base
+  - r-essentials
+  - quarto
+  - r-knitr
+  - r-seurat=5.0.0
+  - r-tidyverse
+  - r-magrittr
+  - r-cowplot
+  - r-this.path
+  - r-hdf5r
+  - r-presto
+  - r-magick
+  - r-formatr
+  - r-patchwork
+  - r-circlize
+  - r-clustree
+  - r-scales
+  - r-metap   # for FindConservedMarkers
+  - r-yulab.utils
+  - r-ggrepel
+  - r-readr
+  - r-ggpubr
+  - r-ggpattern
+  - r-kableextra
+  - r-ape
+  - r-rstatix
+  - r-devtools
+  - r-remotes
+  - bioconductor-glmgampoi
+  - bioconductor-clusterprofiler
+  - bioconductor-org.mm.eg.db
+  - bioconductor-enrichplot
+  - bioconductor-orthogene
+

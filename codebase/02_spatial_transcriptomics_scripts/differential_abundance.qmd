@@ -1,0 +1,177 @@
+---
+title: '7. Atgl differential abundance'
+date: "05.Jul.2025"
+date-modified: "today"
+date-format: "DD.MMM.YYYY"
+execute:
+  echo: true
+  warning: false
+  #message: false
+
+from: markdown+emoji
+categories: [3_annotation, Atgl]
+toc: true
+toc-depth: 3
+#fig-dpi: 300
+format:
+  html:
+    embed-resources: true
+    df-print: kable
+    page-layout: full
+    #code-overflow: wrap
+    fig-width: 8
+    fig-height: 6
+code-line-numbers: true
+number-sections: true
+## to wrap output
+include-in-header:
+  - text: |
+      <style>
+      .cell-output-stdout code {
+        word-break: break-wor !important;
+        white-space: pre-wrap !important;
+      }
+      </style>
+---
+
+## 8. Differential abundance
+```{r}
+#| label: libraries8
+#| output: false
+
+x <- "Seurat"
+
+# Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+```
+
+
+```{r}
+#| label: paths8
+## Set up output dirs
+
+necessary_dirs <- c("00_objects/", "08_differential-abundance/")
+
+output_dirs <- fh4.create_subdirs(output_dir,
+                                  necessary_dirs)
+```
+
+
+
+```{r}
+# Proportion
+differential_abundance <- (prop.table(table(
+  Idents(obj),
+  obj$genotype),
+margin = 2
+))
+
+differential_abundance <- as.data.frame(differential_abundance)
+
+colnames(differential_abundance) <- c("Cluster", "Sample", "Fraction")
+
+write.csv(differential_abundance,
+  file = paste0(output_dirs[2], "differential_abundance.csv"),
+  row.names = F
+)
+
+```
+
+
+
+
+
+
+
+
+## 11. Spatially variable features 
+
+
+```{r}
+#| label: libraries11
+#| output: false
+
+x <- c("Seurat", "patchwork", "scales", "tidyverse")
+
+#devtools::install_github('immunogenomics/presto')
+# Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+
+source("initial_code/SpatialFeaturePlotScaled.R")
+```
+
+
+```{r}
+#| label: paths11
+
+necessary_dirs <- c( "00_objects/", "11_spatially-variable-features/")
+
+output_dirs <- fh4.create_subdirs(output_dir,
+                                  necessary_dirs)
+```
+
+
+### Spatially variable features of Control heart
+
+
+
+```{r}
+
+# subset Control heart, re-run SCT to normalize, scale, center data 
+Idents(obj) <- "genotype"
+obj_control <- subset(obj, idents = "ctrl")
+obj_control <- SCTransform(obj_control, assay = "Spatial", return.only.var.genes = F)
+
+
+# find svf in 24 IR control heart
+sel_img1 <-  names(obj_control@images)[grepl("ctrl", names(obj_control@images))]
+
+obj_control <- FindSpatiallyVariableFeatures(obj_control,
+  assay = "SCT",
+  selection.method = "markvariogram",
+  features = VariableFeatures(obj_control),
+  image ="ctrl_643.2",
+  verbose = T,
+  nfeatures = 20
+)
+
+
+top_20_svf <- head(
+  SpatiallyVariableFeatures(
+    obj_control,
+    selection.method = "markvariogram"
+  ),
+  20
+)
+write.csv(top_20_svf,
+  file = "results/spatially-variable-features/top_20_svf.csv",
+  row.names = F
+)
+
+# SpatialFeaturePlots, plotted with original integrated object
+for (i in top_20_svf) {
+  pdf(
+    file = paste0(
+      "results/spatially-variable-features/SpatialFeaturePlot_",
+      i,
+      ".pdf"
+    ),
+    height = 6,
+    width = 12.75,
+    useDingbats = F
+  )
+  SpatialFeaturePlotScaled(obj,
+    group = "genotype",
+    group.1 = "Control",
+    group.2 = "KO",
+    feature_of_interest = i,
+    from.meta.data = FALSE,
+    group.1.title = "Control",
+    group.2.title = "KO",
+    legend.title = i
+  )
+  dev.off()
+}
+
+```
+

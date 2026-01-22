@@ -1,0 +1,9 @@
+name: preprocess_xlxs 
+channels:
+  - conda-forge
+  - bioconda
+  - r
+dependencies:
+  - r-openxlsx
+  - r-tidyverse
+  - r-magrittr 

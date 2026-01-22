@@ -1,0 +1,421 @@
+---
+title: '1. Atgl preprocessing and quality control'
+date: "29.Apr.2024"
+date-modified: "today"
+date-format: "DD.MMM.YYYY"
+
+execute:
+  echo: true
+  warning: false
+  #message: false
+
+from: markdown+emoji
+categories: [3_annotation, ATGL, exploration]
+toc: true
+toc-depth: 3
+#fig-dpi: 300
+format:
+  html:
+    embed-resources: true
+    df-print: kable
+    page-layout: full
+    #code-overflow: wrap
+    fig-width: 8
+    fig-height: 6
+code-line-numbers: true
+number-sections: true
+## to wrap output
+include-in-header:
+  - text: |
+      <style>
+      .cell-output-stdout code {
+        word-break: break-wor !important;
+        white-space: pre-wrap !important;
+      }
+      </style>
+---
+
+
+```{r}
+#| label: setup
+#| echo: false
+
+# https://bookdown.org/yihui/rmarkdown-cookbook/time-chunk.html
+
+all_times <- list()  # store the time for each chunk
+
+knitr::knit_hooks$set(time_it = local({
+  now <- NULL
+  function(before, options) {
+    if (before) {
+      now <<- Sys.time()
+    } else {
+      res <- difftime(Sys.time(), now, units = "mins")
+      all_times[[options$label]] <<- res
+    }
+  }
+})
+)
+
+knitr::opts_chunk$set(
+  # don't use, has issues with a lot of symbols
+  # https://yihui.org/formatr/
+  #tidy = TRUE,
+  time_it = TRUE
+)
+
+#to crop the empty white space around the pdf plots
+knitr::knit_hooks$set(crop = knitr::hook_pdfcrop)
+```
+
+# Load general libraries 
+
+```{r}
+#| label: libraries_packages
+#| output: false
+
+## conda env: ./envs/env_atgl/
+
+set.seed(42)
+
+x <- c("Seurat", "tidyverse", "magrittr", "magick", "hdf5r")
+
+## Load libraries
+invisible(lapply(x, library, character.only = TRUE))
+```
+
+# Functions
+
+```{r}
+#| label: functions
+
+source("functions/helper_functions.R")
+source("functions/sp_plots.R")
+source("functions/sp_processing.R")
+```
+
+
+Exploration of the individual datasets
+
+# Load data 
+
+Create new directories for output. Save seurat objects and plots separately.
+
+
+```{r}
+#| label: dir_tree
+#| output: false
+
+## Set up output dirs
+step_dir <- "../results/"
+necessary_dirs <- c("00_objects/", "01_preprocessing_and_qc_manual_filt/")
+output_dirs <- fh4.create_subdirs(step_dir, necessary_dirs)
+
+in_metadata <- "../annotations/3-norm/1_ATGL_metadata.csv"
+in_spaceranger_dir <- "../data/spaceranger_ATGL/"
+```
+
+
+```{r}
+#| label: metadata
+
+metadata <- read.csv(in_metadata, header = TRUE)
+head(metadata)
+```
+
+---
+
+# Quality control on unfiltered datasets
+
+The analysis is done on a merged object.
+
+```{r}
+#| label: load_obj
+
+## extract each dataframe from list
+meta_list <- metadata %>% 
+  split(1:nrow(.)) 
+
+unfilt_obj_list <- lapply(1:length(meta_list), 
+                          function(x) fc10.load_st(in_spaceranger_dir, 
+                                                   meta_list %>% 
+                                                     magrittr::extract2(x) ))
+
+names(unfilt_obj_list) <- paste0(metadata$genotype, "_", metadata$sample_id)
+unfilt_obj_list
+```
+
+
+
+
+```{r}
+#| label: remove_obj1
+#| output: false
+
+rm(meta_list)
+gc()
+```
+
+
+
+
+```{r}
+#| label: merge_unfilt
+ 
+## merge the objects
+merged_unfilt <- merge(unfilt_obj_list[[1]], c(unfilt_obj_list[2:6]), project="ATGL")
+merged_unfilt
+
+## check if merge was done correctly
+fc3.check_obj_merge(merged_unfilt, unfilt_obj_list)
+
+## add replicates
+merged_unfilt$sample_geno <- paste0(merged_unfilt$orig.ident, "_", merged_unfilt$genotype)
+
+## for merged object, make some columns factorial - for plotting
+fact_cols <- c("orig.ident", "bmfz_sample", "genotype", "replicates", "sample_geno")
+merged_unfilt[[fact_cols]] <- lapply(merged_unfilt[[fact_cols]], factor)
+
+## rename the count layer to meaningful names by joining and splitting
+merged_unfilt[['Spatial']] <- JoinLayers(object = merged_unfilt[['Spatial']])
+merged_unfilt[['Spatial']] <- split(x = merged_unfilt[['Spatial']], f = merged_unfilt$orig.ident)
+```
+
+
+
+Comparative distribution for the number of genes (nFeatures), number of counts (nCounts) and percentage of mitochondrial genes (percent.mt) in the data.
+
+```{r}
+#| label: qc_unfilt_VlnPlt
+#| out-width: 90%
+#| message: false
+
+## before filtering
+fp3.violinplot(merged_unfilt,
+               to_plot = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+               to_group = "sample_geno", 
+               to_split = "genotype",
+               bol = F, 
+               str_plt_nr = "01_unfilt_violinPlot_mouseID_genotype", 
+               out_dir = output_dirs[2])
+
+fp3.violinplot(merged_unfilt,
+               to_plot = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+               to_group = "genotype", 
+               to_split = "sample_geno",
+               bol = F, 
+               str_plt_nr = "02_unfilt_violinPlot_genotype_mouseID", 
+               out_dir = output_dirs[2])
+```
+
+---
+
+The features, counts and mitochondrial genes ploted ontop of the histology slide:
+
+
+```{r}
+#| label: qc_unfilt_SpatialFeatPlot
+#| out-width: 100%
+#| crop: true
+
+## plot the features, counts and mitochondrial percent
+## plot on merged to get the scaled features
+## accounts for spot size differences
+fp16.spatialplot(merged_unfilt,
+                 features = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+                 scale = "feature",
+                 alpha = c(1,1),
+                 image.alpha = 1,
+                 spot_edge = 0.25,
+                 out_dir = output_dirs[2],
+                 str_plt_nr  = "03_unfilt_spatialFeaturePlot_featureScaled_")
+
+rm(merged_unfilt)
+gc()
+```
+
+
+---
+
+## Filter and more QC
+
+
+```{r}
+#| label: qc_unfilt_DotPlot
+#| out-width: 60%
+#| crop: true
+
+## plot each needed figure
+lapply(unfilt_obj_list,
+      function(X) {fp9.multiplotFeat(X, 
+                                     "04_unfilt_dotPlot_",
+                                     output_dirs[2]) } )
+```
+
+## manual filters
+
+The parameters were chosen based on a paper by Kuppe et al. However, the mitochondrial content was not considered for filtering.
+
+To filter, the following parameters have been used:
+
+* filter1:   Filter out genes expressed in less than 10 spots
+* filter2:   Filter spots that should have at least 1 cell (Kuppe et al.); Filter out spots with < 300 features or < 500 counts
+
+
+The number of spots and features that were kept following filtering:
+
+
+```{r}
+#| label: filter
+#| message: false
+ 
+outdir <- fh4.create_subdirs(output_dirs[2], "05_manual_filter_lower_thresh_only/")
+
+## Filter the list of objects and output their size
+filt_obj_list_man <- lapply(unfilt_obj_list, 
+                        function(X){fc4.filter_st(X,
+                                                  nr_spots_threshold = 10,
+                                                  nFeat_threshold=300,
+                                                  nCount_threshold=500)} )
+filt_obj_list_man
+
+rm(unfilt_obj_list)
+gc()
+```
+
+The top 20 most expressed genes, in the dataset not filtered for mitochondrial content are:
+
+```{r}
+#| label: qc_filt_BarPlot_top20genes
+#| out-width: 100%
+
+fp6.barplot_top_genes(filt_obj_list_man, 20, outdir, str="05_filt_noMt_genes")
+```
+
+
+Top 20 most expressed genes, after ignoring the mt genes
+
+```{r}
+#| label: qc_filt_BarPlot_top20genes_noMt
+#| out-width: 100%
+
+no_mt_filt <- lapply(filt_obj_list_man, function(x) x[!grepl("^mt-", rownames(x))] )
+ 
+fp6.barplot_top_genes(no_mt_filt, 20, outdir, str="06_filt_noMt_genes")
+
+rm(no_mt_filt)
+gc()
+```
+
+
+### merge
+
+```{r}
+#| label: merge_filt
+
+## merge the objects
+merged_filt <- merge(filt_obj_list_man[[1]], 
+                     c(filt_obj_list_man[2:6]), 
+                     project="ATGL")
+
+## check if merge was done correctly
+fc3.check_obj_merge(merged_filt, filt_obj_list_man)
+
+merged_filt$sample_geno <- paste0(merged_filt$orig.ident, 
+                                  "_", 
+                                  merged_filt$genotype)
+
+## for merged object, make some columns factorial - for plotting
+merged_filt@meta.data <- merged_filt@meta.data %>% 
+  mutate(across(c(orig.ident, bmfz_sample, genotype, replicates, sample_geno), as.factor),
+         genotype = factor(genotype, levels = c("ctrl", "KO")) )
+merged_filt@meta.data %>%
+  dplyr::select(where(is.factor)) %>%
+  map(levels)
+
+merged_filt@meta.data %>% head()
+
+## rename the count layer to meaningful names by joining and splitting
+merged_filt[['Spatial']] <- JoinLayers(object = merged_filt[['Spatial']])
+merged_filt[['Spatial']] <- split(x = merged_filt[['Spatial']], f = merged_filt$orig.ident)
+
+saveRDS(merged_filt, file = paste0(output_dirs[1], "04_filtered_merged_obj_manual_filters.rds") )
+```
+
+### plots
+
+
+```{r}
+#| label: qc_filt_SpatialFeatPlot
+#| out-width: 100%
+#| crop: true
+
+## plot the features, counts and mitochondrial percent
+## plot on merged to get the scaled features
+
+## accounts for spot size differences
+## the darkest spots are the ones filtered out
+fp16.spatialplot(merged_filt,
+                 features = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+                 scale = "feature",
+                 alpha = c(1,1),
+                 image.alpha = 1,
+                 spot_edge = 0.25,
+                 out_dir=outdir,
+                 str_plt_nr = "07_filt_spatialFeaturePlot_featureScaled_")
+```
+
+```{r}
+#| label: qc_filt_VlnPlt
+#| out-width: 90%
+#| message: false
+
+## after filtering
+fp3.violinplot(merged_filt,
+               to_plot = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+               "sample_geno", 
+               "genotype",
+               F, 
+               str_plt_nr = "08_filt_violinPlot_mouseID_genotype", 
+               out_dir = outdir)
+
+
+fp3.violinplot(merged_filt,
+               to_plot = c("nFeature_Spatial", "nCount_Spatial", "percent.mt"),
+               "genotype", 
+               "sample_geno",
+               F, 
+               str_plt_nr = "08_filt_violinPlot_genotype_mouseID", 
+               out_dir = outdir)
+```
+
+```{r}
+#| label: qc_filt_DotPlot
+#| out-width: 60%
+#| crop: true
+ 
+## plot each needed figure
+lapply(filt_obj_list_man,
+       function(X) {fp9.multiplotFeat(X, 
+                                      "09_filt_dotPlot_",
+                                      outdir )})
+rm(filt_obj_list_man)
+gc()
+```
+
+
+# Timing and session information
+
+```{r}
+#| label: save_times
+
+t(as.data.frame(all_times))
+```
+
+
+```{r}
+#| label: sessionInfo
+
+sessionInfo()
+```
+
